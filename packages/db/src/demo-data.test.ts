@@ -236,7 +236,7 @@ describe.skipIf(!demoDbExists)("demo.db 整合性テスト", () => {
       const snapshots = await db.select().from(schema.dailySnapshots).all();
 
       expect(snapshots).toHaveLength(1);
-      expect(snapshots[0]?.groupId).toBe("0");
+      expect(snapshots[0]?.groupId).toBe("demo:0");
       expect(snapshots[0]?.date).toMatch(/^\d{4}-\d{2}-03$/);
       expect(snapshots[0]?.refreshCompleted).toBe(true);
     });

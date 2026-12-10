@@ -10,6 +10,7 @@ async function resetCrawler(request: APIRequestContext): Promise<void> {
 async function startRefresh(page: Page): Promise<void> {
   await page.goto("/");
   await page.getByRole("button", { name: "金融機関データを更新" }).click();
+  await page.getByRole("button", { name: "すべて更新" }).click();
   await expect(page.getByRole("button", { name: "同期タイムラインを表示" })).toBeVisible();
 }
 
@@ -27,6 +28,7 @@ test.describe("Crawler refresh flow", () => {
     await page.goto("/");
     await expect(startButton).toBeEnabled();
     await startButton.click();
+    await page.getByRole("button", { name: "すべて更新" }).click();
 
     const timelineButton = page.getByRole("button", { name: "同期タイムラインを表示" });
     await expect(timelineButton).toBeVisible();
