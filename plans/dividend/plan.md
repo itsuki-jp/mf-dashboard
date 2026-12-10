@@ -1,5 +1,7 @@
 # 配当・分配分析機能 実装計画
 
+> 廃止済みの配当・分配分析機能の実装記録。適用済みの DB マイグレーションと既存データは互換性のため保持する。
+
 ステータス: MVP実装済み・Sol medium実装レビュー対応済み・PR #18 CI green / DB・EDINET同期・配当query・ホーム・資産3軸・配当ページ完了 / HTTP CSV・口座/商品filter・runtime・受入は未完了
 
 ## Latest implementation cycle

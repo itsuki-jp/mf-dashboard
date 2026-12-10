@@ -3,15 +3,7 @@
 import { fn } from "storybook/test";
 
 // Core exports
-const mockDb = {
-  select: fn(() => ({
-    from: fn(() => ({
-      all: fn(() => []),
-    })),
-  })),
-};
-
-export const getDb = fn(() => mockDb);
+export const getDb = fn();
 export const closeDb = fn();
 export const initDb = fn();
 export const isDatabaseAvailable = fn(() => true);

@@ -34,17 +34,15 @@ describe("buildProfileSelectionPath", () => {
     );
   });
 
-  it("scopeに依存しないqueryとhashを保ち、scope依存queryを削除する", () => {
+  it("プロフィール切替時に収支ページのクエリとハッシュを保つ", () => {
     expect(
       buildProfileSelectionPath(
-        "/profile--profile_a/dividends",
+        "/profile--profile_a/cf/2026-07",
         "profile_b",
-        "view=yield&product=stock&year=2026&account=account-a&includeForecast=1&security=1234&granularity=monthly",
+        "?tab=transactions",
         "#breakdown",
       ),
-    ).toBe(
-      "/profile--profile_b/dividends?granularity=monthly&includeForecast=1&view=yield&year=2026#breakdown",
-    );
+    ).toBe("/profile--profile_b/cf/2026-07?tab=transactions#breakdown");
   });
 });
 
