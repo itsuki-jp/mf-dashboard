@@ -23,21 +23,13 @@ interface GroupSelectorClientProps {
   defaultGroupId: string;
 }
 
-const SCOPE_DEPENDENT_SEARCH_PARAMS = ["security", "account", "product"] as const;
-
 export function buildGroupSelectionPath(
   pathname: string,
   groupId: string,
   searchParams = "",
   hash = "",
 ): string {
-  const params = new URLSearchParams(searchParams);
-  for (const key of SCOPE_DEPENDENT_SEARCH_PARAMS) {
-    params.delete(key);
-  }
-  params.sort();
-
-  const query = params.toString();
+  const query = new URLSearchParams(searchParams).toString();
   const normalizedHash = hash ? `#${hash.replace(/^#/, "")}` : "";
   return `${buildGroupPath(groupId, extractPagePath(pathname))}${query ? `?${query}` : ""}${normalizedHash}`;
 }

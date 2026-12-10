@@ -29,8 +29,6 @@ export function profileIdFromSelectionValue(value: string): string | null {
   return value === ALL_PROFILES_VALUE ? null : value;
 }
 
-const SCOPE_DEPENDENT_SEARCH_PARAMS = ["security", "account", "product"] as const;
-
 export function buildProfileSelectionPath(
   pathname: string,
   profileId: string | null,
@@ -43,13 +41,7 @@ export function buildProfileSelectionPath(
   const targetPath = /^accounts\/[^/]+$/.test(pagePath)
     ? buildGroupPath(profileId ? createProfileScopeId(profileId) : null, "accounts")
     : buildGroupPath(profileId ? createProfileScopeId(profileId) : null, pagePath);
-  const params = new URLSearchParams(searchParams);
-  for (const key of SCOPE_DEPENDENT_SEARCH_PARAMS) {
-    params.delete(key);
-  }
-  params.sort();
-
-  const query = params.toString();
+  const query = new URLSearchParams(searchParams).toString();
   const normalizedHash = hash ? `#${hash.replace(/^#/, "")}` : "";
   return `${targetPath}${query ? `?${query}` : ""}${normalizedHash}`;
 }
