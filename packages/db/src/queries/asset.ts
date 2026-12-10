@@ -236,12 +236,11 @@ export function calculateCategoryChanges(
   const allCategoryNames = new Set([...latestMap.keys(), ...previousMap.keys()]);
 
   return [...allCategoryNames]
-    .map((name) => ({
-      name,
-      current: latestMap.get(name) ?? 0,
-      previous: previousMap.get(name) ?? 0,
-      change: (latestMap.get(name) ?? 0) - (previousMap.get(name) ?? 0),
-    }))
+    .map((name) => {
+      const current = latestMap.get(name) ?? 0;
+      const previous = previousMap.get(name) ?? 0;
+      return { name, current, previous, change: current - previous };
+    })
     .filter((cat) => cat.current > 0 || cat.previous > 0);
 }
 

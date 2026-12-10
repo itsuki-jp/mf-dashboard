@@ -13,18 +13,22 @@ const config: StorybookConfig = {
   },
   async viteFinal(config) {
     const existingAlias = config.resolve?.alias;
-    const baseAlias =
-      typeof existingAlias === "object" && existingAlias !== null && !Array.isArray(existingAlias)
-        ? existingAlias
-        : {};
+    const baseAlias = Array.isArray(existingAlias)
+      ? existingAlias
+      : Object.entries(existingAlias ?? {}).map(([find, replacement]) => ({ find, replacement }));
 
     return {
       ...config,
       resolve: {
         ...config.resolve,
-        alias: Object.assign({}, baseAlias, {
-          "@mf-dashboard/db": join(__dirname, "../__mocks__/@mf-dashboard/db.ts"),
-        }),
+        // Mock only the package root; subpath imports (e.g. profile-scope) resolve to real sources.
+        alias: [
+          ...baseAlias,
+          {
+            find: /^@mf-dashboard\/db$/,
+            replacement: join(__dirname, "../__mocks__/@mf-dashboard/db.ts"),
+          },
+        ],
       },
     };
   },

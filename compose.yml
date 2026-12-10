@@ -1,4 +1,20 @@
+x-crawler-image: &crawler-image
+  image: mf-dashboard-crawler
+  build:
+    context: .
+    dockerfile: docker/crawler/Dockerfile
+
 services:
+  migrate:
+    <<: *crawler-image
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /app/apps/crawler
+    entrypoint: ["/usr/bin/tini", "--"]
+    command: ["node", "--import", "tsx", "../../packages/db/src/migrate.ts"]
+    volumes:
+      - ./data:/app/data
+    restart: "no"
+
   web:
     build:
       context: .
@@ -42,10 +58,13 @@ services:
       - "127.0.0.1:8765:8765"
     expose:
       - "8765"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   cloudflared:
-    image: cloudflare/cloudflared:2026.7.3
+    image: cloudflare/cloudflared:2026.12.0
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
     command: tunnel --no-autoupdate run --token-file /run/secrets/tunnel_token
     secrets:
@@ -57,10 +76,9 @@ services:
     restart: unless-stopped
 
   crawler:
-    build:
-      context: .
-      dockerfile: docker/crawler/Dockerfile
+    <<: *crawler-image
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    shm_size: "1gb"
     environment:
       AI_API_KEY: ${AI_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-}

@@ -1,11 +1,15 @@
 import type { KnipConfig } from "knip";
 
 const config: KnipConfig = {
-  ignoreBinaries: ["bws", "ps"],
-  ignoreDependencies: ["lefthook"],
   workspaces: {
     "apps/crawler": {
       ignore: ["src/hooks/helpers.ts"],
+    },
+    "apps/web": {
+      entry: ["e2e/mock-crawler-server.ts"],
+    },
+    "packages/db": {
+      entry: ["src/migrate.ts"],
     },
   },
 };

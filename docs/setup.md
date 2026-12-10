@@ -245,6 +245,7 @@ Terraformの適用が成功し、`secrets/cloudflared-token`が作成された�
 
 各コンテナの役割は次のとおり。
 
+- **migrate**: 起動時に共有データベースへマイグレーションを適用し、完了後に終了する
 - **web**: ダッシュボードを配信し、共有データベースを読み取る
 - **cloudflared**: Cloudflare Tunnelへ接続する
 - **crawler**: 定期更新と手動更新を受け付け、取得したデータを共有データベースへ保存する
@@ -262,7 +263,7 @@ docker compose logs -f
 
 以下を確認する:
 
-- `docker compose ps`で3サービスすべてが`Up`になっている
+- `docker compose ps --all`で`migrate`が`Exited (0)`、ほかの3サービスが`Up`になっている
 - ログに認証エラーやTunnel接続エラーがない
 - 未ログインで`https://<hostname>/`へアクセスするとGoogleログインへ移動する
 - 許可したアカウントではダッシュボードが表示される
@@ -341,7 +342,7 @@ docker compose up -d web
 
 回答生成に失敗した場合はチャット内にエラーが表示される。まず3つのAI環境変数、APIキーの権限・利用上限、モデルIDを確認する。家計データが未取得の場合はcrawlerを実行してから再度質問する。
 
-従来のMCPサーバーとAIクライアント側のMCPセットアップは廃止済み。家計データの照会にはWebアプリ内の家計AIチャットを使用する。
+ローカルの SQLite データを MCP クライアントから直接参照する場合は、read-only の MCP サーバーを利用できる。セットアップとクライアント設定は [`apps/mcp/README.md`](../apps/mcp/README.md) を参照する。
 
 ### 未分類取引のカテゴリ決定
 

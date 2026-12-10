@@ -2,13 +2,7 @@ import { getJstTodayIsoDate } from "@mf-dashboard/date-utils";
 import { and, eq } from "drizzle-orm";
 import type { Db, DbExecutor } from "../index";
 import { schema } from "../index";
-import type {
-  CashFlowItem,
-  Portfolio,
-  PortfolioItem,
-  RegisteredAccounts,
-  ScrapedData,
-} from "../types";
+import type { Portfolio, PortfolioItem, RegisteredAccounts, ScrapedData } from "../types";
 import { now } from "../utils";
 import {
   upsertAccounts,
@@ -29,7 +23,11 @@ import { upsertMoneyForwardProfile, type MoneyForwardProfileInput } from "./prof
 import { createSnapshot } from "./snapshots";
 import { saveSpendingTargets } from "./spending-targets";
 import { saveAssetHistory } from "./summaries";
-import { replaceTransactionsForMonth, saveTransaction } from "./transactions";
+import {
+  assertNonOverlappingTransactionRanges,
+  replaceTransactionsForMonth,
+  type TransactionPeriodReplacement,
+} from "./transactions";
 
 const isCI = process.env.CI === "true";
 const DEPOSIT_ASSET_CATEGORY = "預金・現金";
@@ -141,7 +139,7 @@ export async function saveScrapedDataBatch(
     cleanupGroupIds?: string[];
     fullData?: ScrapedData;
     groupOnlyData: ScrapedData[];
-    historyMonths?: Array<{ items: CashFlowItem[]; month: string }>;
+    historyMonths?: TransactionPeriodReplacement[];
     institutionCategories?: ReadonlyMap<string, string>;
   },
 ): Promise<number[]> {
@@ -168,17 +166,19 @@ export async function saveScrapedDataBatch(
 
     const savedCounts: number[] = [];
     if (data.historyMonths?.length) {
+      assertNonOverlappingTransactionRanges(data.historyMonths);
       const accountIdMap = await buildAccountIdMap(transaction, profile.id);
-      for (const { items, month } of data.historyMonths) {
-        if (fullData?.cashFlow.month === month) {
-          savedCounts.push(
-            fullData.cashFlow.items.filter((item) => item.mfId && !item.mfId.startsWith("unknown"))
-              .length,
-          );
-          continue;
-        }
+      for (const { dateRange, isComplete, items, month } of data.historyMonths) {
         savedCounts.push(
-          await replaceTransactionsForMonth(transaction, profile.id, month, items, accountIdMap),
+          await replaceTransactionsForMonth(
+            transaction,
+            profile.id,
+            month,
+            items,
+            accountIdMap,
+            dateRange,
+            isComplete,
+          ),
         );
       }
     }
@@ -325,13 +325,17 @@ async function saveScrapedDataAtomically(
   log(`  - Liabilities: ${data.liabilities.items.length}`);
 
   // 10. Save transactions
-  let savedCount = 0;
-  for (const item of data.cashFlow.items) {
-    await saveTransaction(db, profileId, item, accountIdMap);
-    if (item.mfId && !item.mfId.startsWith("unknown")) {
-      savedCount++;
-    }
-  }
+  const savedCount = await replaceTransactionsForMonth(
+    db,
+    profileId,
+    data.cashFlow.month,
+    data.cashFlow.items,
+    accountIdMap,
+    data.cashFlow.periodStart && data.cashFlow.periodEnd
+      ? { from: data.cashFlow.periodStart, to: data.cashFlow.periodEnd }
+      : undefined,
+    data.cashFlow.isComplete,
+  );
   log(`  - Transactions: ${savedCount}/${data.cashFlow.items.length}`);
 
   // 11. Save asset history

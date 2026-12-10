@@ -52,7 +52,12 @@ export const Default: Story = {
     groups: mockGroups,
     defaultGroupId: "profile_a:0",
     notifications: (
-      <AccountNotificationsClient errorAccounts={[]} updatingAccounts={[]} totalIssues={0} />
+      <AccountNotificationsClient
+        balanceAlerts={[]}
+        errorAccounts={[]}
+        updatingAccounts={[]}
+        totalIssues={0}
+      />
     ),
   },
 };
@@ -62,7 +67,12 @@ export const SingleGroup: Story = {
     groups: [mockGroups[0]],
     defaultGroupId: "profile_a:0",
     notifications: (
-      <AccountNotificationsClient errorAccounts={[]} updatingAccounts={[]} totalIssues={0} />
+      <AccountNotificationsClient
+        balanceAlerts={[]}
+        errorAccounts={[]}
+        updatingAccounts={[]}
+        totalIssues={0}
+      />
     ),
   },
 };
@@ -72,7 +82,12 @@ export const NoGroup: Story = {
     groups: [],
     defaultGroupId: null,
     notifications: (
-      <AccountNotificationsClient errorAccounts={[]} updatingAccounts={[]} totalIssues={0} />
+      <AccountNotificationsClient
+        balanceAlerts={[]}
+        errorAccounts={[]}
+        updatingAccounts={[]}
+        totalIssues={0}
+      />
     ),
   },
 };
@@ -87,6 +102,7 @@ export const WithNotifications: Story = {
         updatingAccounts={[
           { id: 2, mfId: "account-2", name: "User Bの証券口座", status: "updating" },
         ]}
+        balanceAlerts={[]}
         totalIssues={2}
       />
     ),
@@ -124,7 +140,12 @@ export const MultipleProfiles: Story = {
     ],
     defaultGroupId: "profile_a:0",
     notifications: (
-      <AccountNotificationsClient errorAccounts={[]} updatingAccounts={[]} totalIssues={0} />
+      <AccountNotificationsClient
+        balanceAlerts={[]}
+        errorAccounts={[]}
+        updatingAccounts={[]}
+        totalIssues={0}
+      />
     ),
   },
 };

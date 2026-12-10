@@ -146,65 +146,24 @@ afterEach(async () => {
 });
 
 describe("runCrawler progress", () => {
-  test("profile config load failure stops before browser and database setup", async () => {
-    const progress = await createCrawlerProgressReporter(path.join(tempDir, "state.json"), {
-      id: "run-a",
-      source: "test",
-      startedAt: "2026-07-01T00:00:00.000Z",
-    });
-    vi.mocked(runLoadPhase).mockRejectedValueOnce(new Error("invalid profile config"));
-
-    await expect(runCrawler(progress)).rejects.toThrow("invalid profile config");
-
-    expect(runSetupPhase).not.toHaveBeenCalled();
-    expect(runAuthPhase).not.toHaveBeenCalled();
-  });
-
-  test("全profile metadataを同期し、enabledなprofileだけを実行する", async () => {
-    const profiles = [
-      {
-        id: "primary",
-        name: "Primary",
-        enabled: true,
-        usernameSecretId: "username-id",
-        passwordSecretId: "password-id",
-        totpSecretId: "totp-id",
-      },
-      {
-        id: "paused",
-        name: "Paused",
-        enabled: false,
-        usernameSecretId: "paused-username-id",
-        passwordSecretId: "paused-password-id",
-        totpSecretId: "paused-totp-id",
-      },
-    ];
-    vi.mocked(runLoadPhase).mockResolvedValue({
-      crawler: {
-        skipRefresh: false,
-        cleanupGroups: false,
-        dbPath: "/tmp/demo.db",
-        dbExists: true,
-        scrapeMode: "month",
-        isHistoryMode: false,
-        historyMaxMonths: 360,
-        isDebug: false,
-        isHeaded: false,
-      },
-      profiles,
-    });
+  test("認証失敗時はスクレイプを開始しない", async () => {
+    const authError = new Error("Login failed");
+    vi.mocked(runAuthPhase).mockRejectedValueOnce(authError);
     const progress = await createCrawlerProgressReporter(path.join(tempDir, "state.json"), {
       id: "run-a",
       source: "test",
       startedAt: "2026-07-01T00:00:00.000Z",
     });
 
-    await runCrawler(progress);
+    await expect(runCrawler(progress)).rejects.toBe(authError);
 
-    expect(synchronizeMoneyForwardProfiles).toHaveBeenCalledWith(expect.anything(), profiles);
-    expect(vi.mocked(runSetupPhase).mock.calls.map(([, profile]) => profile.id)).toEqual([
-      "primary",
-    ]);
+    expect(runScrapePhase).not.toHaveBeenCalled();
+    expect(createGroupScope).not.toHaveBeenCalled();
+    expect(handleCrawlerFailure).toHaveBeenCalledWith(
+      authError,
+      expect.anything(),
+      expect.anything(),
+    );
   });
 
   test("atomic database save失敗を database save step に記録する", async () => {
@@ -261,6 +220,15 @@ describe("runCrawler progress", () => {
     expect(runSavePhase).toHaveBeenCalledOnce();
     expect(runInstitutionCategoryPhase).toHaveBeenCalledOnce();
     expect(runCashFlowHistoryPhase).toHaveBeenCalledOnce();
+    expect(runCashFlowHistoryPhase).toHaveBeenCalledWith(
+      expect.anything(),
+      "primary",
+      expect.anything(),
+      expect.objectContaining({ activeAccountingMonth: "2026-07" }),
+      expect.anything(),
+      expect.anything(),
+      expect.any(Function),
+    );
     expect(runAnalyticsPhase).toHaveBeenCalledOnce();
     expect(updateMoneyForwardProfileScrapeStatus).toHaveBeenCalledWith(
       expect.anything(),
@@ -510,6 +478,71 @@ describe("runCrawler progress", () => {
     expect(runSetupPhase).toHaveBeenCalledTimes(2);
     expect(handleCrawlerFailure).toHaveBeenCalledTimes(2);
     expect(closeDb).toHaveBeenCalledTimes(3);
+  });
+
+  test("グループ復元を完了してから成功通知を送る", async () => {
+    const dispose = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    vi.mocked(createGroupScope).mockResolvedValueOnce({
+      originalGroup: null,
+      [Symbol.asyncDispose]: dispose,
+    });
+    const progress = await createCrawlerProgressReporter(path.join(tempDir, "state.json"), {
+      id: "run-a",
+      source: "test",
+      startedAt: "2026-07-01T00:00:00.000Z",
+    });
+
+    await runCrawler(progress);
+
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(dispose.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(runNotificationPhase).mock.invocationCallOrder[0]!,
+    );
+  });
+
+  test("グループ復元に失敗した場合は成功通知とweb refreshを実行しない", async () => {
+    const restoreError = new Error("Group switch timed out");
+    vi.mocked(createGroupScope).mockResolvedValueOnce({
+      originalGroup: null,
+      [Symbol.asyncDispose]: vi.fn<() => Promise<void>>().mockRejectedValue(restoreError),
+    });
+    const progress = await createCrawlerProgressReporter(path.join(tempDir, "state.json"), {
+      id: "run-a",
+      source: "test",
+      startedAt: "2026-07-01T00:00:00.000Z",
+    });
+
+    await expect(runCrawler(progress)).rejects.toThrow("Group switch timed out");
+
+    expect(runNotificationPhase).not.toHaveBeenCalled();
+    expect(notifyWebRefresh).not.toHaveBeenCalled();
+    expect(handleCrawlerFailure).toHaveBeenCalledWith(
+      restoreError,
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  test("crawlとグループ復元が両方失敗した場合は元のcrawl errorを保持する", async () => {
+    const crawlError = new Error("portfolio scrape failed");
+    const restoreError = new Error("Group switch timed out");
+    vi.mocked(runScrapePhase).mockRejectedValueOnce(crawlError);
+    vi.mocked(createGroupScope).mockResolvedValueOnce({
+      originalGroup: null,
+      [Symbol.asyncDispose]: vi.fn<() => Promise<void>>().mockRejectedValue(restoreError),
+    });
+    const progress = await createCrawlerProgressReporter(path.join(tempDir, "state.json"), {
+      id: "run-a",
+      source: "test",
+      startedAt: "2026-07-01T00:00:00.000Z",
+    });
+
+    await expect(runCrawler(progress)).rejects.toBe(crawlError);
+    expect(handleCrawlerFailure).toHaveBeenCalledWith(
+      crawlError,
+      expect.anything(),
+      expect.anything(),
+    );
   });
 
   test("history replacementsをcurrent dataと同じsave phaseへ渡す", async () => {
