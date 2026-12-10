@@ -69,6 +69,8 @@ erDiagram
         text status "ok/error/updating/suspended/unknown"
         text last_updated
         integer total_assets
+        integer scheduled_withdrawal_amount
+        integer scheduled_withdrawal_confirmed
         text error_message
         text created_at
         text updated_at
@@ -219,6 +221,39 @@ erDiagram
         text updated_at
     }
 
+    cash_flow_periods {
+        integer id PK
+        text profile_id FK
+        text month UK "accounting month"
+        text period_start
+        text period_end
+        integer transaction_count
+        text created_at
+        text updated_at
+    }
+
+    bank_forecast_dismissals {
+        integer id PK
+        integer account_id FK "INDEX, CASCADE"
+        text direction
+        text recurring_identity
+        text dismissed_through_date
+        text created_at
+        text updated_at
+    }
+
+    bank_forecast_manual_events {
+        integer id PK
+        text group_id FK "INDEX, CASCADE"
+        integer account_id FK "INDEX, CASCADE"
+        text date "INDEX"
+        integer amount
+        text direction
+        text description
+        text created_at
+        text updated_at
+    }
+
     %% 資産履歴系
     asset_history {
         integer id PK
@@ -272,14 +307,18 @@ erDiagram
     money_forward_profiles ||--o{ holdings : "has many (CASCADE)"
     money_forward_profiles ||--o{ transactions : "has many (CASCADE)"
     money_forward_profiles ||--o{ group_accounts : "has many (CASCADE)"
+    money_forward_profiles ||--o{ cash_flow_periods : "has many (CASCADE)"
     groups ||--o{ daily_snapshots : "has many (CASCADE)"
     groups ||--o{ group_accounts : "has many (CASCADE)"
     groups ||--o{ asset_history : "has many (CASCADE)"
     groups ||--o{ spending_targets : "has many (CASCADE)"
     groups ||--o{ analytics_reports : "has many (CASCADE)"
+    groups ||--o{ bank_forecast_manual_events : "has many (CASCADE)"
     accounts ||--o{ group_accounts : "has many (CASCADE)"
     accounts ||--o{ transactions : "has many (CASCADE)"
     accounts ||--o{ transactions : "transfer target (SET NULL)"
+    accounts ||--o{ bank_forecast_dismissals : "has many (CASCADE)"
+    accounts ||--o{ bank_forecast_manual_events : "has many (CASCADE)"
     institution_categories ||--o{ accounts : "has many (SET NULL)"
     accounts ||--o{ holdings : "has many (CASCADE)"
     accounts ||--o| account_statuses : "has one (CASCADE)"
@@ -292,77 +331,48 @@ erDiagram
 
 ## Indexes
 
-| Table                       | Index                                           | Type   | Columns                           |
-| --------------------------- | ----------------------------------------------- | ------ | --------------------------------- |
-| groups                      | groups_profile_mf_group_idx                     | UNIQUE | profile_id, mf_group_id           |
-| groups                      | groups_profile_id_pair_idx                      | UNIQUE | profile_id, id                    |
-| groups                      | groups_profile_id_idx                           | INDEX  | profile_id                        |
-| group_accounts              | group_accounts_group_account_idx                | UNIQUE | group_id, account_id              |
-| group_accounts              | group_accounts_group_id_idx                     | INDEX  | group_id                          |
-| group_accounts              | group_accounts_account_id_idx                   | INDEX  | account_id                        |
-| daily_snapshots             | daily_snapshots_date_idx                        | INDEX  | date                              |
-| holding_values              | holding_values_holding_snapshot_idx             | UNIQUE | holding_id, snapshot_id           |
-| holdings                    | holdings_profile_mf_id_idx                      | UNIQUE | profile_id, mf_id                 |
-| holdings                    | holdings_profile_id_idx                         | INDEX  | profile_id                        |
-| holdings                    | holdings_account_id_idx                         | INDEX  | account_id                        |
-| accounts                    | accounts_profile_mf_id_idx                      | UNIQUE | profile_id, mf_id                 |
-| accounts                    | accounts_profile_id_pair_idx                    | UNIQUE | profile_id, id                    |
-| accounts                    | accounts_profile_id_idx                         | INDEX  | profile_id                        |
-| accounts                    | accounts_category_id_idx                        | INDEX  | category_id                       |
-| transactions                | transactions_profile_mf_id_idx                  | UNIQUE | profile_id, mf_id                 |
-| transactions                | transactions_profile_id_idx                     | INDEX  | profile_id                        |
-| transactions                | transactions_profile_date_idx                   | INDEX  | profile_id, date                  |
-| transactions                | transactions_profile_account_idx                | INDEX  | profile_id, account_id            |
-| transactions                | transactions_date_idx                           | INDEX  | date                              |
-| transactions                | transactions_account_id_idx                     | INDEX  | account_id                        |
-| stock_market_data           | stock_market_data_source_external_idx           | UNIQUE | source, external_security_id      |
-| stock_market_data           | stock_market_data_source_code_idx               | UNIQUE | source, normalized_code           |
-| stock_market_data           | stock_market_data_industry_idx                  | INDEX  | industry_name                     |
-| stock_market_data           | stock_market_data_mapping_status_idx            | INDEX  | mapping_status                    |
-| stock_dividend_history      | stock_dividend_history_source_event_version_idx | UNIQUE | source, event_version_key         |
-| stock_dividend_history      | stock_dividend_history_stock_fiscal_idx         | INDEX  | stock_market_data_id, fiscal_year |
-| stock_dividend_history      | stock_dividend_history_payment_date_idx         | INDEX  | payment_date                      |
-| market_data_sync_statuses   | market_data_sync_statuses_source_code_stage_idx | UNIQUE | source, normalized_code, stage    |
-| market_data_sync_statuses   | market_data_sync_statuses_status_idx            | INDEX  | status                            |
-| market_data_request_budgets | market_data_request_budgets_source_window_idx   | UNIQUE | source, budget_window_key         |
-| asset_history               | asset_history_group_date_idx                    | UNIQUE | group_id, date                    |
-| asset_history               | asset_history_group_id_idx                      | INDEX  | group_id                          |
-| asset_history_categories    | asset_history_categories_history_category_idx   | UNIQUE | asset_history_id, category_name   |
-| spending_targets            | spending_targets_group_category_idx             | UNIQUE | group_id, large_category_id       |
-| spending_targets            | spending_targets_group_id_idx                   | INDEX  | group_id                          |
-| analytics_reports           | analytics_reports_group_date_idx                | UNIQUE | group_id, date                    |
-| analytics_reports           | analytics_reports_group_id_idx                  | INDEX  | group_id                          |
+| Table                       | Index                                              | Type   | Columns                                   |
+| --------------------------- | -------------------------------------------------- | ------ | ----------------------------------------- |
+| group_accounts              | group_accounts_group_account_idx                   | UNIQUE | group_id, account_id                      |
+| group_accounts              | group_accounts_group_id_idx                        | INDEX  | group_id                                  |
+| group_accounts              | group_accounts_account_id_idx                      | INDEX  | account_id                                |
+| daily_snapshots             | daily_snapshots_date_idx                           | INDEX  | date                                      |
+| holding_values              | holding_values_holding_snapshot_idx                | UNIQUE | holding_id, snapshot_id                   |
+| holdings                    | holdings_account_id_idx                            | INDEX  | account_id                                |
+| accounts                    | accounts_category_id_idx                           | INDEX  | category_id                               |
+| transactions                | transactions_date_idx                              | INDEX  | date                                      |
+| transactions                | transactions_account_id_idx                        | INDEX  | account_id                                |
+| cash_flow_periods           | cash_flow_periods_month_idx                        | UNIQUE | profile_id, month                         |
+| bank_forecast_dismissals    | bank_forecast_dismissals_candidate_idx             | UNIQUE | account_id, direction, recurring_identity |
+| bank_forecast_dismissals    | bank_forecast_dismissals_account_id_idx            | INDEX  | account_id                                |
+| bank_forecast_manual_events | bank_forecast_manual_events_group_account_date_idx | INDEX  | group_id, account_id, date                |
+| asset_history               | asset_history_group_date_idx                       | UNIQUE | group_id, date                            |
+| asset_history               | asset_history_group_id_idx                         | INDEX  | group_id                                  |
+| asset_history_categories    | asset_history_categories_history_category_idx      | UNIQUE | asset_history_id, category_name           |
+| spending_targets            | spending_targets_group_category_idx                | UNIQUE | group_id, large_category_id               |
+| spending_targets            | spending_targets_group_id_idx                      | INDEX  | group_id                                  |
+| analytics_reports           | analytics_reports_group_date_idx                   | UNIQUE | group_id, date                            |
+| analytics_reports           | analytics_reports_group_id_idx                     | INDEX  | group_id                                  |
 
 ## ON DELETE Actions
 
-| Parent Table           | Child Table              | Action   |
-| ---------------------- | ------------------------ | -------- |
-| money_forward_profiles | groups                   | CASCADE  |
-| money_forward_profiles | accounts                 | CASCADE  |
-| money_forward_profiles | holdings                 | CASCADE  |
-| money_forward_profiles | transactions             | CASCADE  |
-| money_forward_profiles | group_accounts           | CASCADE  |
-| accounts               | account_statuses         | CASCADE  |
-| accounts               | holdings                 | CASCADE  |
-| accounts               | transactions             | CASCADE  |
-| accounts               | transactions (transfer)  | SET NULL |
-| accounts               | group_accounts           | CASCADE  |
-| groups                 | daily_snapshots          | CASCADE  |
-| groups                 | group_accounts           | CASCADE  |
-| groups                 | asset_history            | CASCADE  |
-| groups                 | spending_targets         | CASCADE  |
-| groups                 | analytics_reports        | CASCADE  |
-| holdings               | holding_values           | CASCADE  |
-| daily_snapshots        | holding_values           | CASCADE  |
-| asset_history          | asset_history_categories | CASCADE  |
-| institution_categories | accounts                 | SET NULL |
-| asset_categories       | holdings                 | SET NULL |
-| stock_market_data      | stock_dividend_history   | CASCADE  |
-
-## Multi-profile migration policy
-
-`0002_aromatic_exodus.sql`は、既存行へ暗黙の`primary` profileを割り当てません。旧schemaの
-`accounts`、`holdings`、`transactions`、`groups`、`group_accounts`のいずれかに行がある場合、migration冒頭の
-`CHECK` guardで変更前に失敗させるfail-closed設計です。multi-profile対応へ移行するときは、
-対象が正しいことを確認したうえで旧DBを退避し、空のDBへfresh migrationを適用してください。
-実データDBをテストや自動migration検証へ流用してはいけません。
+| Parent Table           | Child Table                 | Action   |
+| ---------------------- | --------------------------- | -------- |
+| accounts               | account_statuses            | CASCADE  |
+| accounts               | holdings                    | CASCADE  |
+| accounts               | transactions                | CASCADE  |
+| accounts               | transactions (transfer)     | SET NULL |
+| accounts               | bank_forecast_dismissals    | CASCADE  |
+| accounts               | bank_forecast_manual_events | CASCADE  |
+| accounts               | group_accounts              | CASCADE  |
+| groups                 | daily_snapshots             | CASCADE  |
+| groups                 | group_accounts              | CASCADE  |
+| groups                 | asset_history               | CASCADE  |
+| groups                 | spending_targets            | CASCADE  |
+| groups                 | analytics_reports           | CASCADE  |
+| groups                 | bank_forecast_manual_events | CASCADE  |
+| holdings               | holding_values              | CASCADE  |
+| daily_snapshots        | holding_values              | CASCADE  |
+| asset_history          | asset_history_categories    | CASCADE  |
+| institution_categories | accounts                    | SET NULL |
+| asset_categories       | holdings                    | SET NULL |

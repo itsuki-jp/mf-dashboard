@@ -47,6 +47,7 @@ function createScrapedData(): ScrapedData {
     items: [],
     cashFlow: {
       month: "2026-07",
+      isComplete: true,
       totalIncome: 0,
       totalExpense: 0,
       balance: 0,
@@ -234,6 +235,30 @@ describe("normalizePortfolioCategories", () => {
 });
 
 describe("saveScrapedData", () => {
+  test("空の当月取得結果で同月の既存トランザクションを削除する", async () => {
+    const populatedData = createScrapedData();
+    populatedData.cashFlow.items = [
+      {
+        mfId: "transaction-a",
+        date: "2026-07-01",
+        category: "Category A",
+        subCategory: null,
+        description: "Transaction A",
+        amount: 1_000,
+        type: "expense",
+        isTransfer: false,
+        isExcludedFromCalculation: false,
+      },
+    ];
+    await saveScrapedData(db, { id: "primary", name: "Primary", enabled: true }, populatedData);
+    expect(await db.select().from(schema.transactions).all()).toHaveLength(1);
+
+    const emptyData = createScrapedData();
+    await saveScrapedData(db, { id: "primary", name: "Primary", enabled: true }, emptyData);
+
+    await expect(db.select().from(schema.transactions).all()).resolves.toEqual([]);
+  });
+
   test("ポートフォリオの全詳細フィールドを保持して保存する", async () => {
     const data = createScrapedData();
 
@@ -665,7 +690,7 @@ describe("saveScrapedData", () => {
     ]);
   });
 
-  test("履歴置換に当月が含まれてもcurrent dataの当月取引を保持する", async () => {
+  test("不完全な当月の履歴で既存取引を上書きしない", async () => {
     const fullData = createScrapedData();
     fullData.cashFlow.items = [
       {
@@ -681,11 +706,14 @@ describe("saveScrapedData", () => {
       },
     ];
 
-    await saveScrapedDataBatch(db, PROFILE, {
-      fullData,
-      groupOnlyData: [],
-      historyMonths: [{ month: "2026-07", items: [] }],
-    });
+    await saveScrapedDataBatch(db, PROFILE, { fullData, groupOnlyData: [] });
+    await expect(
+      saveScrapedDataBatch(db, PROFILE, {
+        fullData,
+        groupOnlyData: [],
+        historyMonths: [{ month: "2026-07", items: [], isComplete: false }],
+      }),
+    ).rejects.toThrow("Cannot replace an incomplete cash flow period");
 
     await expect(db.select().from(schema.transactions).all()).resolves.toEqual([
       expect.objectContaining({ mfId: "current-month-a", date: "2026-07-01" }),

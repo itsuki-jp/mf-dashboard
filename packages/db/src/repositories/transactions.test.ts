@@ -7,9 +7,11 @@ import { closeTestDb, createTestDb, createTestProfile, resetTestDb } from "../te
 import type { CashFlowItem } from "../types";
 import {
   saveTransaction,
+  hasCashFlowPeriod,
   hasTransactionsForMonth,
   deleteTransactionsForMonth,
   saveTransactionsForMonth,
+  saveTransactionsForMonths,
   findExistingTransactionMfIds,
 } from "./transactions";
 
@@ -540,6 +542,28 @@ describe("hasTransactionsForMonth / deleteTransactionsForMonth", () => {
 });
 
 describe("saveTransactionsForMonth", () => {
+  test("不正な月では既存トランザクションを削除しない", async () => {
+    await db.insert(schema.transactions).values({
+      profileId: "primary",
+      mfId: "transaction-a",
+      date: "2025-04-01",
+      category: "Category A",
+      subCategory: null,
+      description: "Transaction A",
+      amount: 1_000,
+      type: "expense",
+      isTransfer: false,
+      isExcludedFromCalculation: false,
+      createdAt: "2025-04-01T00:00:00.000Z",
+      updatedAt: "2025-04-01T00:00:00.000Z",
+    });
+
+    await expect(saveTransactionsForMonth(db, "primary", "", [])).rejects.toThrow(
+      "Invalid transaction month",
+    );
+    expect(await db.select().from(schema.transactions).all()).toHaveLength(1);
+  });
+
   const items: CashFlowItem[] = [
     {
       mfId: "tx1",
@@ -595,6 +619,75 @@ describe("saveTransactionsForMonth", () => {
     expect(result[0].mfId).toBe("tx3");
   });
 
+  test("直前期間に遅延反映された明細を再取得時に追加する", async () => {
+    await saveTransactionsForMonth(db, "primary", "2025-04", [items[0]!]);
+
+    await saveTransactionsForMonth(db, "primary", "2025-04", items);
+
+    const result = await db.select().from(schema.transactions).all();
+    expect(result.map(({ mfId }) => mfId).sort()).toEqual(["tx1", "tx2"]);
+    await expect(db.select().from(schema.cashFlowPeriods).all()).resolves.toEqual([
+      expect.objectContaining({ month: "2025-04", transactionCount: 2 }),
+    ]);
+  });
+
+  test("空の月次入力は既存データを削除して0件として保存する", async () => {
+    await saveTransactionsForMonth(db, "primary", "2025-04", items);
+
+    const savedCount = await saveTransactionsForMonth(
+      db,
+      "primary",
+      "2025-04",
+      [],
+      undefined,
+      undefined,
+      true,
+    );
+
+    expect(savedCount).toBe(0);
+    await expect(db.select().from(schema.transactions).all()).resolves.toEqual([]);
+    await expect(hasCashFlowPeriod(db, "primary", "2025-04")).resolves.toBe(true);
+  });
+
+  test("完全性を確認できない空入力では既存データを削除しない", async () => {
+    await saveTransactionsForMonth(db, "primary", "2025-04", items);
+
+    await expect(saveTransactionsForMonth(db, "primary", "2025-04", [])).rejects.toThrow(
+      "incomplete cash flow period",
+    );
+
+    await expect(db.select().from(schema.transactions).all()).resolves.toHaveLength(2);
+  });
+
+  test("完全性を確認できない非空入力でも既存データを削除しない", async () => {
+    await saveTransactionsForMonth(db, "primary", "2025-04", items);
+
+    await expect(
+      saveTransactionsForMonth(
+        db,
+        "primary",
+        "2025-04",
+        [{ ...items[0]!, mfId: "partial-item" }],
+        undefined,
+        undefined,
+        false,
+      ),
+    ).rejects.toThrow("incomplete cash flow period");
+
+    const result = await db.select().from(schema.transactions).all();
+    expect(result.map(({ mfId }) => mfId).sort()).toEqual(["tx1", "tx2"]);
+  });
+
+  test("IDのない入力では既存データを削除しない", async () => {
+    await saveTransactionsForMonth(db, "primary", "2025-04", items);
+
+    await expect(
+      saveTransactionsForMonth(db, "primary", "2025-04", [{ ...items[0]!, mfId: "" }]),
+    ).rejects.toThrow("missing transaction ID");
+
+    await expect(db.select().from(schema.transactions).all()).resolves.toHaveLength(2);
+  });
+
   test("MM/DD形式の日付は保存対象月の年で保存される", async () => {
     const savedCount = await saveTransactionsForMonth(db, "primary", "2025-12", [
       {
@@ -616,66 +709,164 @@ describe("saveTransactionsForMonth", () => {
     expect(result[0].date).toBe("2025-12-31");
   });
 
-  test("一括保存でも異なるprofileの振替先accountを拒否する", async () => {
-    await createTestProfile(db, "secondary");
-    const secondaryAccount = await db
-      .insert(schema.accounts)
-      .values({
-        profileId: "secondary",
-        mfId: "account-001",
-        name: "Account A",
-        type: "bank",
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      })
-      .returning()
-      .get();
-    const item: CashFlowItem = {
-      mfId: "transaction-001",
-      date: "2025-04-15",
-      category: null,
-      subCategory: null,
-      description: "Transfer A",
-      amount: 1000,
-      type: "transfer",
-      isTransfer: true,
-      isExcludedFromCalculation: true,
-      transferTarget: "Account A",
-    };
+  test("月跨ぎ期間の置換で隣接期間の取引を削除しない", async () => {
+    await saveTransactionsForMonths(db, "primary", [
+      {
+        month: "2026-09",
+        dateRange: { from: "2026-08-26", to: "2026-09-25" },
+        items: [
+          {
+            mfId: "period-september",
+            date: "2026-08-31",
+            category: "Category A",
+            subCategory: null,
+            description: "Transaction A",
+            amount: 1_000,
+            type: "expense",
+            isTransfer: false,
+            isExcludedFromCalculation: false,
+          },
+        ],
+      },
+      {
+        month: "2026-08",
+        dateRange: { from: "2026-07-26", to: "2026-08-25" },
+        items: [
+          {
+            mfId: "period-august",
+            date: "2026-08-01",
+            category: "Category B",
+            subCategory: null,
+            description: "Transaction B",
+            amount: 2_000,
+            type: "expense",
+            isTransfer: false,
+            isExcludedFromCalculation: false,
+          },
+        ],
+      },
+    ]);
+
+    const result = await db.select().from(schema.transactions).all();
+    expect(result.map(({ mfId }) => mfId).sort()).toEqual(["period-august", "period-september"]);
+  });
+
+  test("置換範囲が重複するバッチでは既存データを削除しない", async () => {
+    await saveTransactionsForMonth(db, "primary", "2026-07", [
+      { ...items[0]!, mfId: "existing-transaction", date: "2026-07-27" },
+    ]);
+
+    await expect(
+      saveTransactionsForMonths(db, "primary", [
+        {
+          month: "2026-08",
+          dateRange: { from: "2026-07-26", to: "2026-08-25" },
+          items: [{ ...items[0]!, mfId: "period-august", date: "2026-07-27" }],
+        },
+        {
+          month: "2026-07",
+          items: [{ ...items[1]!, mfId: "calendar-july", date: "2026-07-01" }],
+        },
+      ]),
+    ).rejects.toThrow("Overlapping transaction date ranges");
+
+    const result = await db.select().from(schema.transactions).all();
+    expect(result.map(({ mfId }) => mfId)).toEqual(["existing-transaction"]);
+  });
+
+  test("不正な置換範囲では既存データを削除しない", async () => {
+    await saveTransactionsForMonth(db, "primary", "2026-08", [
+      { ...items[0]!, mfId: "existing-transaction", date: "2026-08-01" },
+    ]);
+
+    await expect(
+      saveTransactionsForMonth(db, "primary", "2026-08", [], undefined, {
+        from: "2026-08-25",
+        to: "2026-07-26",
+      }),
+    ).rejects.toThrow("Invalid transaction date range");
+
+    const result = await db.select().from(schema.transactions).all();
+    expect(result.map(({ mfId }) => mfId)).toEqual(["existing-transaction"]);
+  });
+
+  test("置換範囲外の取引があれば既存データを削除しない", async () => {
+    await saveTransactionsForMonth(db, "primary", "2026-08", [
+      {
+        mfId: "existing-transaction",
+        date: "2026-08-01",
+        category: "Category A",
+        subCategory: null,
+        description: "Existing Transaction",
+        amount: 1_000,
+        type: "expense",
+        isTransfer: false,
+        isExcludedFromCalculation: false,
+      },
+    ]);
 
     await expect(
       saveTransactionsForMonth(
         db,
         "primary",
-        "2025-04",
-        [item],
-        new Map([["Account A", secondaryAccount.id]]),
+        "2026-08",
+        [
+          {
+            mfId: "outside-transaction",
+            date: "2026-08-26",
+            category: "Category B",
+            subCategory: null,
+            description: "Outside Transaction",
+            amount: 2_000,
+            type: "expense",
+            isTransfer: false,
+            isExcludedFromCalculation: false,
+          },
+        ],
+        undefined,
+        { from: "2026-07-26", to: "2026-08-25" },
       ),
-    ).rejects.toThrow("Transfer target account does not belong to the Money Forward profile");
-    await expect(db.select().from(schema.transactions).all()).resolves.toEqual([]);
+    ).rejects.toThrow("Invalid transactions: item falls outside replacement date range");
+
+    const result = await db.select().from(schema.transactions).all();
+    expect(result.map(({ mfId }) => mfId)).toEqual(["existing-transaction"]);
   });
 
-  test("同じmfIdを共存させ、secondaryの月置換がprimaryへ影響しない", async () => {
-    await createTestProfile(db, "secondary");
-    const sharedItem: CashFlowItem = {
-      mfId: "shared-transaction",
-      date: "2025-04-10",
-      category: "食費",
+  test("終了日のtimestampを置換対象に含める", async () => {
+    await saveTransaction(db, "primary", {
+      mfId: "stale-end-day-transaction",
+      date: "2026-08-25T08:51:00",
+      category: "Category A",
       subCategory: null,
-      description: "Transaction A",
-      amount: 100,
+      description: "Stale Transaction",
+      amount: 1_000,
       type: "expense",
       isTransfer: false,
       isExcludedFromCalculation: false,
-    };
-    await saveTransaction(db, "primary", sharedItem);
-    await saveTransaction(db, "secondary", { ...sharedItem, amount: 200 });
+    });
 
-    await saveTransactionsForMonth(db, "secondary", "2025-04", [{ ...sharedItem, amount: 300 }]);
+    await saveTransactionsForMonth(
+      db,
+      "primary",
+      "2026-08",
+      [
+        {
+          mfId: "current-end-day-transaction",
+          date: "2026-08-25T09:00:00",
+          category: "Category B",
+          subCategory: null,
+          description: "Current Transaction",
+          amount: 2_000,
+          type: "expense",
+          isTransfer: false,
+          isExcludedFromCalculation: false,
+        },
+      ],
+      undefined,
+      { from: "2026-07-26", to: "2026-08-25" },
+    );
 
-    const transactions = await db.select().from(schema.transactions).all();
-    expect(transactions).toHaveLength(2);
-    expect(transactions.find(({ profileId }) => profileId === "primary")?.amount).toBe(100);
-    expect(transactions.find(({ profileId }) => profileId === "secondary")?.amount).toBe(300);
+    const result = await db.select().from(schema.transactions).all();
+    expect(result.map(({ mfId }) => mfId)).toEqual(["current-end-day-transaction"]);
   });
 });

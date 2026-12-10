@@ -112,6 +112,8 @@ export async function getAccountsWithAssets(
       status: schema.accountStatuses.status,
       lastUpdated: schema.accountStatuses.lastUpdated,
       totalAssets: schema.accountStatuses.totalAssets,
+      scheduledWithdrawalAmount: schema.accountStatuses.scheduledWithdrawalAmount,
+      scheduledWithdrawalConfirmed: schema.accountStatuses.scheduledWithdrawalConfirmed,
       categoryId: schema.accounts.categoryId,
       categoryName: schema.institutionCategories.name,
       categoryDisplayOrder: schema.institutionCategories.displayOrder,

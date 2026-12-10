@@ -21,11 +21,11 @@ minimumReleaseAgeExclude:
   - storybook@10.5.5
 
 catalog:
-  "@libsql/client": 0.17.4
-  "@types/node": 25.9.5
-  "@vitest/browser-playwright": 4.1.10
-  drizzle-orm: 0.45.2
-  playwright: 1.62.0
-  playwright-core: 1.62.0
-  typescript: 6.0.3
-  vitest: 4.1.10
+  "@libsql/client": 0.18.0
+  "@types/node": 26.6.11
+  "@vitest/browser-playwright": 5.1.2
+  drizzle-orm: 0.45.4
+  playwright: 1.65.2
+  playwright-core: 1.65.2
+  typescript: 7.0.2
+  vitest: 5.1.2

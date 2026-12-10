@@ -6,6 +6,10 @@ import { debug, warn } from "../logger.js";
 import { parseDecimalNumber, parseJapaneseNumber, parsePercentage } from "../parsers.js";
 import { extractAccountMfIdFromDetailUrl, isExpectedAccountDetailPage } from "./account-detail.js";
 import { createManualHoldingKey, type ManualHoldingAccountMap } from "./manual-holding-accounts.js";
+import {
+  getScheduledWithdrawalStatus,
+  type ScheduledWithdrawalStatus,
+} from "./scheduled-withdrawals.js";
 
 const DEPOSIT_TABLE_CATEGORIES = new Set(["預金・現金", "暗号資産", "電子マネー・プリペイド"]);
 const POINT_CATEGORIES = new Set(["ポイント・マイル", "ポイント"]);
@@ -13,12 +17,21 @@ const UNKNOWN_CATEGORY = "不明";
 const INSURANCE_CATEGORY = "保険";
 const PENSION_CATEGORY = "年金";
 const LINKED_PNS_CATEGORIES = new Set([INSURANCE_CATEGORY, PENSION_CATEGORY]);
+const ASSET_CATEGORY_SET = new Set<string>(ASSET_CATEGORIES);
 export const PNS_CORE_COLUMN_COUNT = 6;
 
 // Column indices for each table type
 const CELL_TIMEOUT = 1000;
 
 const DEPOSIT_COLUMNS = { NAME: 0, BALANCE: 1, INSTITUTION: 2 } as const;
+type DepositColumns = { NAME: number; BALANCE: number; INSTITUTION: number };
+// `.table-depo` は預金以外の区分でも使われ、列順が同じとは限らない。
+// 例: 「株式(信用)」は [保有金融機関, 名称, 残高]、預金は [種類・名称, 残高, 保有金融機関]。
+const DEPOSIT_HEADER_LABELS = {
+  NAME: ["種類・名称", "名称"],
+  BALANCE: ["残高"],
+  INSTITUTION: ["保有金融機関"],
+} as const;
 const STOCK_COLUMNS = {
   CODE: 0,
   NAME: 1,
@@ -102,6 +115,24 @@ async function getPrecedingSectionTitle(table: Locator): Promise<string> {
   });
 }
 
+/**
+ * ヘッダー行の文言から列位置を決める。列順が既定と異なるテーブル(株式(信用)など)を
+ * 預金の列順で読むと、金融機関名と金額が入れ替わったまま保存されてしまうため。
+ * 判別できない場合は既定の列順にフォールバックする。
+ */
+export function resolveDepositColumns(headers: readonly string[]): DepositColumns {
+  const normalized = headers.map((header) => header.trim());
+  const indexOf = (labels: readonly string[]) =>
+    normalized.findIndex((header) => labels.includes(header));
+
+  const NAME = indexOf(DEPOSIT_HEADER_LABELS.NAME);
+  const BALANCE = indexOf(DEPOSIT_HEADER_LABELS.BALANCE);
+  const INSTITUTION = indexOf(DEPOSIT_HEADER_LABELS.INSTITUTION);
+
+  if (NAME < 0 || BALANCE < 0 || INSTITUTION < 0) return DEPOSIT_COLUMNS;
+  return { NAME, BALANCE, INSTITUTION };
+}
+
 export function resolveDepositTableCategory(titleText: string): string {
   const category = titleText.trim();
   return DEPOSIT_TABLE_CATEGORIES.has(category) ? category : "預金・現金";
@@ -138,6 +169,14 @@ async function parseDeposits(page: Page): Promise<PortfolioItem[]> {
     const category = resolveDepositTableCategory(sectionTitle);
     debug(`  .table-depo[${t}] title: "${sectionTitle}" -> ${category}`);
 
+    const headers = await table.locator("thead th").allTextContents();
+    const columns = resolveDepositColumns(headers);
+    if (columns === DEPOSIT_COLUMNS && headers.length > 0) {
+      warn(
+        `  .table-depo[${t}] unrecognized headers, using default columns: ${headers.join(", ")}`,
+      );
+    }
+
     const rows = table.locator("tbody tr");
     const count = await rows.count();
 
@@ -145,10 +184,10 @@ async function parseDeposits(page: Page): Promise<PortfolioItem[]> {
       const cells = rows.nth(i).locator("td");
       // 並列取得
       const [name, institution, balanceText, accountMfId] = await Promise.all([
-        getCellText(cells, DEPOSIT_COLUMNS.NAME),
-        getInstitutionFromCell(cells, DEPOSIT_COLUMNS.INSTITUTION),
-        getCellText(cells, DEPOSIT_COLUMNS.BALANCE, "0"),
-        getAccountMfIdFromCell(cells, DEPOSIT_COLUMNS.INSTITUTION),
+        getCellText(cells, columns.NAME),
+        getInstitutionFromCell(cells, columns.INSTITUTION),
+        getCellText(cells, columns.BALANCE, "0"),
+        getAccountMfIdFromCell(cells, columns.INSTITUTION),
       ]);
       const item = parseDepositPortfolioItem(category, name, institution, balanceText, accountMfId);
       if (item) items.push(item);
@@ -252,10 +291,11 @@ export function parsePnsPortfolioItem(
   };
 }
 
-export interface LinkedAccountPnsSource {
+export interface LinkedAccountDetailSource {
   complete: boolean;
   fingerprints: readonly string[];
   items: readonly PortfolioItem[];
+  scheduledWithdrawals: ReadonlyMap<string, ScheduledWithdrawalStatus>;
 }
 
 function normalizePnsCellText(value: string): string {
@@ -326,7 +366,7 @@ export function selectLinkedPnsAccounts(
 export function selectLinkedPnsPortfolioItems(
   globalItems: readonly PortfolioItem[],
   globalFingerprints: readonly string[],
-  linkedAccountPnsSource?: LinkedAccountPnsSource,
+  linkedAccountPnsSource?: Pick<LinkedAccountDetailSource, "complete" | "fingerprints" | "items">,
 ): readonly PortfolioItem[] {
   if (!linkedAccountPnsSource?.complete) return globalItems;
   if (
@@ -379,13 +419,14 @@ async function getRowCellTexts(row: Locator): Promise<string[]> {
  * 通常の自動連携口座詳細を保険・年金項目の権威ソースとして取得する。
  * 口座との対応は表示名や金額ではなく、検証済みの詳細ページURLで確定する。
  */
-export async function getLinkedAccountPnsSource(
+export async function getLinkedAccountDetailSource(
   page: Page,
   registeredAccounts: RegisteredAccounts,
-): Promise<LinkedAccountPnsSource> {
+): Promise<LinkedAccountDetailSource> {
   const linkedAccounts = selectLinkedPnsAccounts(registeredAccounts);
   const items: PortfolioItem[] = [];
   const fingerprints: string[] = [];
+  const scheduledWithdrawals = new Map<string, ScheduledWithdrawalStatus>();
   let failedPageCount = 0;
 
   for (const account of linkedAccounts) {
@@ -398,6 +439,9 @@ export async function getLinkedAccountPnsSource(
         failedPageCount++;
         continue;
       }
+
+      const scheduledWithdrawal = await getScheduledWithdrawalStatus(page);
+      if (scheduledWithdrawal) scheduledWithdrawals.set(account.mfId, scheduledWithdrawal);
 
       const tables = page.locator("table.table-pns");
       for (let tableIndex = 0; tableIndex < (await tables.count()); tableIndex++) {
@@ -429,13 +473,13 @@ export async function getLinkedAccountPnsSource(
   }
 
   debug(
-    `Linked account insurance/pension source: ${items.length} items from ${linkedAccounts.length} current linked accounts`,
+    `Linked account details: ${items.length} insurance/pension items and ${scheduledWithdrawals.size} scheduled withdrawals from ${linkedAccounts.length} accounts`,
   );
   if (failedPageCount > 0) {
     warn(`Linked account insurance/pension source incomplete: ${failedPageCount} failures`);
   }
 
-  return { complete: failedPageCount === 0, fingerprints, items };
+  return { complete: failedPageCount === 0, fingerprints, items, scheduledWithdrawals };
 }
 
 // Parse stocks from .table-eq
@@ -536,8 +580,7 @@ async function parseFunds(page: Page): Promise<PortfolioItem[]> {
 // Get category from section title (h1.heading-normal before the table)
 // Returns the title if it's a valid asset category, otherwise returns "不明"
 export function identifyTableTypeFromTitle(titleText: string): string {
-  const validCategories = new Set(ASSET_CATEGORIES);
-  if (validCategories.has(titleText as (typeof ASSET_CATEGORIES)[number])) {
+  if (ASSET_CATEGORY_SET.has(titleText)) {
     return titleText;
   }
   return UNKNOWN_CATEGORY;
@@ -547,7 +590,7 @@ export function identifyTableTypeFromTitle(titleText: string): string {
 export async function parseInsuranceAndPoints(
   page: Page,
   manualHoldingAccountMap: ManualHoldingAccountMap = new Map(),
-  linkedAccountPnsSource?: LinkedAccountPnsSource,
+  linkedAccountPnsSource?: Pick<LinkedAccountDetailSource, "complete" | "fingerprints" | "items">,
 ): Promise<PortfolioItem[]> {
   const items: PortfolioItem[] = [];
   const globalLinkedPnsItems: PortfolioItem[] = [];
@@ -626,7 +669,7 @@ export async function parseInsuranceAndPoints(
 export async function getPortfolio(
   page: Page,
   manualHoldingAccountMap: ManualHoldingAccountMap = new Map(),
-  linkedAccountPnsSource?: LinkedAccountPnsSource,
+  linkedAccountPnsSource?: Pick<LinkedAccountDetailSource, "complete" | "fingerprints" | "items">,
 ): Promise<Portfolio> {
   debug("Getting portfolio from /bs/portfolio page...");
 

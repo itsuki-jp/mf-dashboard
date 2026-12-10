@@ -1,4 +1,4 @@
-import { getJstYearMonthKey, shiftYearMonthKey } from "@mf-dashboard/date-utils";
+import { getJstYearMonthKey, parseYearMonthKey, shiftYearMonthKey } from "@mf-dashboard/date-utils";
 
 /**
  * History mode fetches months by calendar month, not by day offset.
@@ -7,5 +7,18 @@ import { getJstYearMonthKey, shiftYearMonthKey } from "@mf-dashboard/date-utils"
  * Money Forward dates are handled in Japan time even when CI runs in UTC.
  */
 export function getHistoryMonth(now: Date, monthsAgo: number): string {
-  return shiftYearMonthKey(getJstYearMonthKey(now), -monthsAgo);
+  return getHistoryMonthFromAnchor(getJstYearMonthKey(now), monthsAgo);
+}
+
+export function getHistoryMaxMonths(now: Date): number {
+  return getHistoryMaxMonthsFromAnchor(getJstYearMonthKey(now));
+}
+
+export function getHistoryMonthFromAnchor(anchorMonth: string, monthsAgo: number): string {
+  return shiftYearMonthKey(anchorMonth, -monthsAgo);
+}
+
+export function getHistoryMaxMonthsFromAnchor(anchorMonth: string): number {
+  const { month } = parseYearMonthKey(anchorMonth);
+  return month + 12;
 }

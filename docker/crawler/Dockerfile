@@ -1,13 +1,14 @@
-FROM mcr.microsoft.com/playwright:v1.62.0-noble
+FROM node:26.14.0-bookworm-slim
 WORKDIR /app
 ENV PNPM_HOME=/pnpm \
     COREPACK_HOME=/pnpm/corepack \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     PATH=/pnpm:$PATH \
-    HOME=/home/pwuser
+    HOME=/home/node
 
 RUN mkdir -p /pnpm \
+    && npm install --global corepack@0.36.0 \
     && corepack enable \
     && apt-get update && apt-get install -y --no-install-recommends curl ca-certificates tini unzip \
     && rm -rf /var/lib/apt/lists/*
@@ -57,15 +58,17 @@ RUN package_manager=$(node -p "require('./package.json').packageManager") \
     && corepack prepare "$package_manager" --activate \
     && pnpm install --frozen-lockfile --prod --filter "@mf-dashboard/crawler..." --ignore-scripts \
     && pnpm rebuild --pending --filter "@mf-dashboard/crawler..." \
+    && pnpm --filter "@mf-dashboard/crawler" exec playwright install --with-deps chromium \
+    && chmod -R a+rX /ms-playwright \
     && rm -rf /pnpm/store /var/lib/apt/lists/*
 
 COPY . .
 
 RUN mkdir -p /app/data /app/crawler-state /app/apps/crawler/debug \
-    && chown -R pwuser:pwuser /app/apps/crawler/debug \
+    && chown -R node:node /app/apps/crawler/debug \
     && chmod 1777 /app/crawler-state \
     && chmod 0755 /app/apps/crawler/debug \
     && chmod 0755 /app/docker/crawler/entrypoint.sh
-USER pwuser
+USER node
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/docker/crawler/entrypoint.sh"]
